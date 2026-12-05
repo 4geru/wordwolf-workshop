@@ -36,7 +36,7 @@ Docker は不要です。
 ## はじめに（全員）
 
 ```zsh
-git clone <このリポジトリのURL>
+git clone https://github.com/kaiton0503/wordwolf-workshop.git
 cd wordwolf-workshop
 git switch echo
 npm install
