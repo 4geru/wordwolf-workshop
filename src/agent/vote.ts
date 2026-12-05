@@ -19,7 +19,7 @@ const votesSchema = z.object({
 const buildPrompt = (game: Game): string => {
     const players = game.cpus.map((cpu) => {
         const topic = cpu.isWolf ? game.wolf : game.majority;
-        return `¥- ${cpu.name}: お題「${topic.word}」`;
+        return `- ${cpu.name}: お題「${topic.word}」`;
     }).join("\n");
     const history = game.history.map((s) => `${s.name} 「${s.text}」`).join("\n");
 

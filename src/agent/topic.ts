@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { Agent } from "@strands-agents/sdk";
 import { model } from "./model.js";
-import { pick } from "zod/mini";
 
 const GENRES = [
     "食べ物", "飲み物", "お菓子", "動物", "乗り物", "スポーツ",
