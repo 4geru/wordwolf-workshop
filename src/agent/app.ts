@@ -25,7 +25,7 @@ app.post("/invocations", async (c) => {
         return c.json({ result: await generateVotes(body.game)});
     }
 
-    return c.json({ error: `知らないactionです： ${body.ation}`}, 400);
+    return c.json({ error: `知らないactionです： ${body.action}`}, 400);
 });
 
 serve({ fetch: app.fetch, port: 8080 });
