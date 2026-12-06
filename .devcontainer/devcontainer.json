@@ -1,0 +1,12 @@
+{
+  "name": "wordwolf-workshop",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-24-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/aws-cli:1": {}
+  },
+  "containerEnv": {
+    "AWS_REGION": "ap-northeast-1",
+    "AWS_DEFAULT_REGION": "ap-northeast-1"
+  },
+  "postCreateCommand": "npm ci"
+}

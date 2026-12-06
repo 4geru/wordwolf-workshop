@@ -45,6 +45,21 @@ aws sts get-caller-identity          # 自分のアカウントが表示され�
 npx cdk bootstrap                    # そのアカウント・リージョンで初めて CDK を使うときだけ
 ```
 
+### GitHub Codespaces で始める場合
+
+手元に Node.js や AWS CLI を入れなくても、ブラウザだけで進められます。
+
+1. GitHub のリポジトリ画面で「Code」→「Codespaces」→「Create codespace on echo」を押す（Node.js 24・AWS CLI 入りの環境ができ、`npm ci` まで自動で終わります）
+2. ターミナルで AWS にログインする。Codespaces ではブラウザが自動で開かないので `--remote` を付け、表示された URL を開いてサインインし、出てきたコードをターミナルに貼ります
+
+   ```zsh
+   aws login --remote
+   aws sts get-caller-identity
+   npx cdk bootstrap                  # 初めてのときだけ
+   ```
+
+以降の手順は手元と同じです。Codespace は使い終わったら停止・削除してください（GitHub の無料枠を使います）。
+
 ## AWS入門：エージェントを AgentCore にデプロイする（`echo`）
 
 ```zsh
