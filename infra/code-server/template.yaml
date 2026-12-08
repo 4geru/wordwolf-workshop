@@ -1,0 +1,180 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  wordwolf-workshop 用の開発環境。EC2 上の code-server（ブラウザで使う VS Code）に、
+  Node.js 24・AWS CLI v2・git を入れ、リポジトリを clone しておく。
+
+Parameters:
+  CodeServerPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: code-server に入るときのパスワード（8 文字以上）
+  AllowedCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: code-server（8080 番）に入ってよい IP の範囲。自分の IP に絞るなら x.x.x.x/32
+  InstanceType:
+    Type: String
+    Default: t3.medium
+  RepoUrl:
+    Type: String
+    Default: https://github.com/4geru/wordwolf-workshop.git
+  RepoBranch:
+    Type: String
+    Default: main
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  # ── ネットワーク（既定の VPC が無いアカウントでも動くように、専用に作る）
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: wordwolf-code-server }]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref RouteTable
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: code-server (8080)
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: !Ref AllowedCidr
+
+  # ── 権限（CDK の bootstrap と deploy に IAM の操作が要るので AdministratorAccess）
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AdministratorAccess
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  # ── code-server を動かす EC2
+  Instance:
+    Type: AWS::EC2::Instance
+    DependsOn: DefaultRoute
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref PublicSubnet
+      SecurityGroupIds: [!Ref SecurityGroup]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 30, VolumeType: gp3, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: wordwolf-code-server }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          export HOME=/root
+
+          dnf install -y git unzip
+
+          # Node.js 24
+          curl -fsSL https://rpm.nodesource.com/setup_24.x | bash -
+          dnf install -y nodejs
+
+          # AWS CLI v2（AMI に入っているものより新しい版を /usr/local/bin に入れる）
+          curl -fsSL https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip -o /tmp/awscliv2.zip
+          unzip -q /tmp/awscliv2.zip -d /tmp
+          /tmp/aws/install --update
+
+          # どのシェルでも東京リージョンを使う
+          cat > /etc/profile.d/aws-region.sh <<'EOF'
+          export AWS_REGION=ap-northeast-1
+          export AWS_DEFAULT_REGION=ap-northeast-1
+          EOF
+
+          # code-server
+          curl -fsSL https://code-server.dev/install.sh | sh -s -- --method=standalone --prefix=/usr/local
+          mkdir -p /home/ec2-user/.config/code-server
+          cat > /home/ec2-user/.config/code-server/config.yaml <<'EOF'
+          bind-addr: 0.0.0.0:8080
+          auth: password
+          password: "${CodeServerPassword}"
+          cert: false
+          EOF
+
+          # リポジトリを用意しておく
+          sudo -u ec2-user git clone -b ${RepoBranch} ${RepoUrl} /home/ec2-user/wordwolf-workshop
+          chown -R ec2-user:ec2-user /home/ec2-user
+
+          cat > /etc/systemd/system/code-server.service <<'EOF'
+          [Unit]
+          Description=code-server
+          After=network.target
+
+          [Service]
+          User=ec2-user
+          WorkingDirectory=/home/ec2-user/wordwolf-workshop
+          Environment=AWS_REGION=ap-northeast-1
+          Environment=AWS_DEFAULT_REGION=ap-northeast-1
+          ExecStart=/usr/local/bin/code-server /home/ec2-user/wordwolf-workshop
+          Restart=always
+
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+          systemctl daemon-reload
+          systemctl enable --now code-server
+
+Outputs:
+  CodeServerUrl:
+    Description: ブラウザで開く URL（起動してから 3〜5 分ほどで入れるようになる）
+    Value: !Sub http://${Instance.PublicIp}:8080
+  InstanceId:
+    Value: !Ref Instance
