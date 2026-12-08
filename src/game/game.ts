@@ -75,7 +75,17 @@ export const randomVotes = (game: Game): Vote[] => game.cpus.map((cpu) => {
     return { voter: cpu.name, target, reason: "なんとなく"};
 });
 
-export const vote = (game: Game, userTarget: string, cpuVotes: Vote[]): { win: boolean; message: string } => {
+// 投票の結果（Flexカードなどで見せるため、文章だけでなく中身も返す）
+export type VoteResult = {
+    win: boolean;
+    message: string;
+    votes: Vote[];
+    // 1人に決まったときだけ名前が入る（同数なら undefined）
+    selected: string | undefined;
+    wolfName: string;
+};
+
+export const vote = (game: Game, userTarget: string, cpuVotes: Vote[]): VoteResult => {
     if (!candidatesFor(game, "あなた").includes(userTarget)) {
         throw new Error("そんな名前の人はいません！");
     }
@@ -95,8 +105,8 @@ export const vote = (game: Game, userTarget: string, cpuVotes: Vote[]): { win: b
     const win = game.userIsWolf ? !caught : caught;
 
     const voteLines = votes.map((v) => `${v.voter} → ${v.target}${v.reason ? `（${v.reason}）` : ""}`).join("\n");
-    const selected = top.length === 1 ? `${top[0]}が選ばれました` : "同数で、誰も選ばれませんでした";
-    const message = `【投票結果】\n${voteLines}\n\n${selected}\nウルフは${wolfName}でした🐺\n\n${win ? "あなたの勝ち！🎉" : "あなたの負け…"}\n\nウルフのお題：${game.wolf.word}\nみんなのお題：${game.majority.word}`;
+    const selectedText = top.length === 1 ? `${top[0]}が選ばれました` : "同数で、誰も選ばれませんでした";
+    const message = `【投票結果】\n${voteLines}\n\n${selectedText}\nウルフは${wolfName}でした🐺\n\n${win ? "あなたの勝ち！🎉" : "あなたの負け…"}\n\nウルフのお題：${game.wolf.word}\nみんなのお題：${game.majority.word}`;
 
-    return { win, message };
+    return { win, message, votes, selected: top.length === 1 ? top[0] : undefined, wolfName };
 };

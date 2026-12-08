@@ -101,6 +101,16 @@ describe("vote", () => {
         expect(result.message).toContain(game.wolf.word);
         expect(result.message).toContain(game.majority.word);
     });
+    it("投票の中身（票・選ばれた人・ウルフ）も返す", () => {
+        const result = vote(gameWithCpuWolf(), "アキ", [v("アキ", "ハル"), v("ハル", "アキ"), v("ナツ", "アキ")]);
+        expect(result.votes.length).toBe(4);
+        expect(result.selected).toBe("アキ");
+        expect(result.wolfName).toBe("アキ");
+    });
+    it("同数のときは selected が undefined", () => {
+        const result = vote(gameWithCpuWolf(), "アキ", [v("アキ", "ハル"), v("ハル", "アキ"), v("ナツ", "ハル")]);
+        expect(result.selected).toBeUndefined();
+    });
     it("いない名前で投票するとエラーになる", () => {
         expect(() => vote(gameWithCpuWolf(), "タロウ", [])).toThrow();
     });

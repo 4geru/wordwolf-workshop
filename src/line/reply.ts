@@ -2,9 +2,30 @@
 export type TextMessage = {
     type: "text";
     text: string;
-    sender?: { name: string };
+    sender?: { name: string; iconUrl?: string | undefined };
+    quickReply?: { items: unknown[] };
+    // 引用したいメッセージの quoteToken（届いたメッセージに付いている）
+    quoteToken?: string;
+}
+
+// Flex Message の形（contents は Flex Message Simulator で作った JSON をそのまま入れる）
+export type FlexMessage = {
+    type: "flex";
+    // 通知やトーク一覧に出る代替テキスト（必須・400文字まで）
+    altText: string;
+    contents: Record<string, unknown>;
     quickReply?: { items: unknown[] };
 }
+
+export type LineMessage = TextMessage | FlexMessage;
+
+// 「スタート」ボタン（クイックリプライ）。押すと「スタート」と発言したことになるので message アクション
+export const startQuickReply = () => ({
+    items: [{
+        type: "action",
+        action: { type: "message", label: "スタート", text: "スタート" },
+    }],
+});
 
 // 投票ボタン（クイックリプライ）を作る
 export const voteQuickReply = (labels: string[]) => ({
@@ -15,7 +36,7 @@ export const voteQuickReply = (labels: string[]) => ({
 });
 
 // 複数のメッセージをまとめて返信する（最大5件）
-export const replyMessages = async (replyToken: string, messages: TextMessage[], channelAccessToken: string): Promise<void> => {
+export const replyMessages = async (replyToken: string, messages: LineMessage[], channelAccessToken: string): Promise<void> => {
     const response = await fetch("https://api.line.me/v2/bot/message/reply", {
         method: "POST",
         headers: {

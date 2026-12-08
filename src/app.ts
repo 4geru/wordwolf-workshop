@@ -1,13 +1,15 @@
 import { Hono } from "hono";
 import { verifySignature } from "./line/signature.js";
-import { replyText, replyTextWithQuickReply, replyMessages, voteQuickReply, showLoading } from "./line/reply.js";
-import type { TextMessage  } from "./line/reply.js";
+import { replyText, replyTextWithQuickReply, replyMessages, voteQuickReply, startQuickReply, showLoading } from "./line/reply.js";
+import type { TextMessage, LineMessage } from "./line/reply.js";
+import { iconUrlFor } from "./line/icons.js";
+import { voteResultFlex } from "./line/flex.js";
 import { startGame, talk, vote, randomVotes } from "./game/game.js";
 import type { Topic, Speech, Vote } from "./game/types.js";
 import { generateTopicPair } from "./ai/topic.js";
 import { generateSpeeches } from "./ai/talk.js";
 import { generateVotes } from "./ai/vote.js";
-import { getGame, saveGame, deleteGame } from "./game/store.js";
+import { getGame, saveGame, saveGameIfRound, deleteGameIfVoting, markEventHandled } from "./game/store.js";
 
 // 環境変数の読み込み
 const channelSecret = process.env.LINE_CHANNEL_SECRET;
@@ -18,6 +20,9 @@ const channelAccessToken = process.env.LINE_CHANNEL_ACCESS_TOKEN;
 if ( !channelAccessToken ){
     throw new Error("LINE_CHANNEL_ACCESS_TOKEN が設定されていません");
 }
+
+// 遊び方の案内（友だち追加のときと、ゲーム中でないときに使う）
+const guideText = "ひとりワードウルフへようこそ！🐺\n\nあなたとCPU3人の4人のうち1人だけ、違うお題を持った「ウルフ」がいます。あなたがウルフかもしれません。\n3回のトークのあと、全員で投票します。\nウルフを見つけたら多数派の勝ち、逃げきたらウルフの勝ちです。\n\n下のボタンか「スタート」と送ると、ゲームが始まります。";
 
 export const app = new Hono();
 
@@ -37,6 +42,22 @@ app.post("/webhook", async (c) => {
 
     //eventsを1件ずつ取り出して処理する
     for (const event of json_body.events ){
+        // 同じイベントが再送されても2回処理しない（webhookEventId は再送でも同じ値）
+        if (event.webhookEventId && !(await markEventHandled(event.webhookEventId))) {
+            console.log("処理済みのイベントなので、とばします", event.webhookEventId);
+            continue;
+        }
+
+        // 友だち追加（ブロック解除も）されたら、遊び方と「スタート」ボタンを返す
+        if ( event.type === "follow" ){
+            await replyMessages(event.replyToken, [{ type: "text", text: guideText, quickReply: startQuickReply() }], channelAccessToken);
+        }
+
+        // テキスト以外（スタンプ・画像など）には、文字で送ってもらうよう案内する
+        if ( event.type === "message" && event.message.type !== "text" ){
+            await replyText( event.replyToken, "ごめんね、文字で送ってね🙏", channelAccessToken);
+        }
+
         // テキストメッセージだけを対象にする
         if ( event.type === "message" && event.message.type === "text" ){
             // userId1を取得
@@ -72,14 +93,25 @@ app.post("/webhook", async (c) => {
                     console.error("発言の生成に失敗しました。ヒントを使います", error);
                 }
                 const result = talk(game, event.message.text, speeches);
-                await saveGame(userId, result.game)
+                // 読み込んだときと同じラウンドのときだけ保存する。連投で先に進められていたら返信しない
+                const saved = await saveGameIfRound(userId, result.game, game.round, game.phase);
+                if (!saved){
+                    console.log("ラウンドがすでに進んでいるので、この発言はとばします");
+                    continue;
+                }
 
                 // CPUごとに別のメッセージにして、senderで名前をつける
                 const messages: TextMessage[] = result.speeches.map((s) => ({
                     type: "text",
                     text: s.text,
-                    sender: { name: s.name },
+                    sender: { name: s.name, iconUrl: iconUrlFor(s.name) },
                 }));
+
+                // 最初のCPUの発言で、あなたの発言を引用する（quoteToken は届いたメッセージに付いている）
+                const first = messages[0];
+                if (first){
+                    first.quoteToken = event.message.quoteToken;
+                }
 
                 if (result.game.phase === "VOTING"){
                     messages.push({
@@ -97,8 +129,7 @@ app.post("/webhook", async (c) => {
             }
             else{
                 // ゲームをしていないとき、遊び方を案内
-                const message = "ひとりワードウルフへようこそ！🐺\n\nあなたとCPU3人の4人のうち1人だけ、違うお題を持った「ウルフ」がいます。あなたがウルフかもしれません。\n3回のトークのあと、全員で投票します。\nウルフを見つけたら多数派の勝ち、逃げきたらウルフの勝ちです。\n\n「スタート」と送ると、ゲームが始まります。"
-                await replyText( event.replyToken, message, channelAccessToken);
+                await replyMessages( event.replyToken, [{ type: "text", text: guideText, quickReply: startQuickReply() }], channelAccessToken);
             }
         }
         if( event.type === "postback" ){
@@ -121,8 +152,18 @@ app.post("/webhook", async (c) => {
                     cpuVotes = randomVotes(game);
                 }
                 const result = vote(game, name, cpuVotes);
-                await deleteGame(userId);
-                await replyText( event.replyToken, `${result.message}\n\nもう一度遊ぶなら「スタート」と送ってね`, channelAccessToken );
+                // 投票中のときだけ消す。ボタンの連打で結果を2回返さない
+                const deleted = await deleteGameIfVoting(userId);
+                if (!deleted){
+                    console.log("投票はすでに終わっているので、とばします");
+                    continue;
+                }
+                // 結果はカード（Flex）で見せる。もう一度遊ぶ案内は「スタート」ボタン付きの文で添える
+                const resultMessages: LineMessage[] = [
+                    voteResultFlex(game, result),
+                    { type: "text", text: "もう一度遊ぶなら「スタート」と送ってね", quickReply: startQuickReply() },
+                ];
+                await replyMessages( event.replyToken, resultMessages, channelAccessToken );
             }
         }
     }
